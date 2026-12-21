@@ -92,7 +92,7 @@ struct MenuPopoverView: View {
                 Text("需要「输入监控」权限才能全局监听打字")
                     .font(.system(size: 11.5, weight: .semibold))
             }
-            Text("仅统计敲击次数与键区位置用于驱动小猫动画，绝不读取或保存任何输入内容。")
+            Text("仅统计敲击次数与键区位置，绝不读取输入内容。若重新编译后开关显示已打开但仍无效，请先选中 TapCat 点「−」移除，再重新勾选并重启。")
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
             HStack(spacing: 8) {

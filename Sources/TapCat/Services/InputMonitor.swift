@@ -13,13 +13,16 @@ final class InputMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var localKeyMonitor: Any?
     private var localFlagsMonitor: Any?
+    private var globalKeyMonitor: Any?
     private var globalFlagsMonitor: Any?
+    private var globalMouseMonitor: Any?
     private var permissionCheckTimer: Timer?
     private var lastMouseEmitTime: CFAbsoluteTime = 0
     private var fallbackToggle = false
+    private var observedLiveGlobalKey = false
 
     func start() {
-        installLocalMonitors()
+        installNSEventMonitors()
         refreshPermissionAndTap()
 
         permissionCheckTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
@@ -42,10 +45,14 @@ final class InputMonitor {
 
         if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
         if let m = localFlagsMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalKeyMonitor { NSEvent.removeMonitor(m) }
         if let m = globalFlagsMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalMouseMonitor { NSEvent.removeMonitor(m) }
         localKeyMonitor = nil
         localFlagsMonitor = nil
+        globalKeyMonitor = nil
         globalFlagsMonitor = nil
+        globalMouseMonitor = nil
     }
 
     deinit {
@@ -53,7 +60,10 @@ final class InputMonitor {
     }
 
     func checkPermission() -> Bool {
-        CGPreflightListenEventAccess()
+        if eventTap != nil || observedLiveGlobalKey {
+            return true
+        }
+        return CGPreflightListenEventAccess() || AXIsProcessTrusted()
     }
 
     func requestPermissionAndOpenSettings() {
@@ -64,18 +74,19 @@ final class InputMonitor {
     }
 
     private func refreshPermissionAndTap() {
+        if eventTap == nil {
+            // Always attempt creating a listenOnly tap directly instead of relying solely on cached preflight.
+            installEventTap()
+        }
+
         let granted = checkPermission()
         DispatchQueue.main.async { [weak self] in
             self?.onPermissionStatusChanged?(granted)
         }
-
-        if granted && eventTap == nil {
-            installEventTap()
-        }
     }
 
-    private func installLocalMonitors() {
-        // Fallback local monitor so typing works inside TapCat even before Input Monitoring is granted
+    private func installNSEventMonitors() {
+        // 1. Local keyDown fallback (works inside TapCat before permission is granted)
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
             if self.eventTap == nil {
@@ -87,6 +98,48 @@ final class InputMonitor {
             return event
         }
 
+        // 2. Global keyDown backup (works if Accessibility OR Input Monitoring is active when CGEventTap is unavailable)
+        globalKeyMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.eventTap == nil else { return }
+            self.observedLiveGlobalKey = true
+            let hit = self.mapKeyCodeToZone(CGKeyCode(event.keyCode))
+            DispatchQueue.main.async {
+                self.onPermissionStatusChanged?(true)
+                self.onKeyDown?(hit)
+            }
+        }
+
+        // 3. Global mouse move & click (works out-of-the-box on macOS even without Input Monitoring!)
+        let mouseMask: NSEvent.EventTypeMask = [
+            .mouseMoved, .leftMouseDragged, .rightMouseDragged,
+            .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp
+        ]
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: mouseMask) { [weak self] event in
+            guard let self, self.eventTap == nil else { return }
+            switch event.type {
+            case .mouseMoved, .leftMouseDragged, .rightMouseDragged:
+                let now = CFAbsoluteTimeGetCurrent()
+                if now - self.lastMouseEmitTime < 0.025 { return }
+                self.lastMouseEmitTime = now
+                let loc = NSEvent.mouseLocation
+                let normalized = self.normalizeCocoaScreenPoint(loc)
+                DispatchQueue.main.async {
+                    self.onMouseMove?(normalized)
+                }
+            case .leftMouseDown:
+                DispatchQueue.main.async { self.onMouseClick?(true, true) }
+            case .leftMouseUp:
+                DispatchQueue.main.async { self.onMouseClick?(true, false) }
+            case .rightMouseDown:
+                DispatchQueue.main.async { self.onMouseClick?(false, true) }
+            case .rightMouseUp:
+                DispatchQueue.main.async { self.onMouseClick?(false, false) }
+            default:
+                break
+            }
+        }
+
+        // 4. Option key tracking for Click-Through temporary drag
         localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
             let isOption = event.modifierFlags.contains(.option)
             DispatchQueue.main.async {
@@ -167,7 +220,7 @@ final class InputMonitor {
             if now - lastMouseEmitTime < 0.025 { return } // ~40 Hz smooth cap
             lastMouseEmitTime = now
             let loc = event.location
-            let normalized = normalizeScreenPoint(loc)
+            let normalized = normalizeCGScreenPoint(loc)
             DispatchQueue.main.async { [weak self] in
                 self?.onMouseMove?(normalized)
             }
@@ -197,13 +250,27 @@ final class InputMonitor {
         }
     }
 
-    private func normalizeScreenPoint(_ point: CGPoint) -> CGPoint {
+    private func normalizeCGScreenPoint(_ point: CGPoint) -> CGPoint {
         let bounds = CGDisplayBounds(CGMainDisplayID())
         guard bounds.width > 0, bounds.height > 0 else {
             return CGPoint(x: 0.5, y: 0.5)
         }
         let nx = (point.x - bounds.minX) / bounds.width
         let ny = (point.y - bounds.minY) / bounds.height
+        return CGPoint(x: max(0, min(1, nx)), y: max(0, min(1, ny)))
+    }
+
+    private func normalizeCocoaScreenPoint(_ point: CGPoint) -> CGPoint {
+        guard let screen = NSScreen.main else {
+            return CGPoint(x: 0.5, y: 0.5)
+        }
+        let frame = screen.frame
+        guard frame.width > 0, frame.height > 0 else {
+            return CGPoint(x: 0.5, y: 0.5)
+        }
+        let nx = (point.x - frame.minX) / frame.width
+        // Cocoa Y is bottom-up, flip to top-down to match CGEvent
+        let ny = 1.0 - ((point.y - frame.minY) / frame.height)
         return CGPoint(x: max(0, min(1, nx)), y: max(0, min(1, ny)))
     }
 
