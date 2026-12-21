@@ -163,7 +163,7 @@ struct CatSceneView: View {
         let typingBounce: Double = (store.leftPawDown || store.rightPawDown) ? 1.8 : 0.0
         let feverJitter: Double = (mood == .fever) ? sin(t * 36.0) * 1.1 : 0.0
 
-        let headCX = 152.0 + feverJitter
+        let headCX = 166.0 + feverJitter
         let headCY = 96.0 + breathe + typingBounce + (mood == .sleeping ? 8.0 : 0.0)
 
         // 1. Fever Aura
@@ -249,11 +249,11 @@ struct CatSceneView: View {
         let sway = sin(t * speed) * (mood == .sleeping ? 4.0 : 12.0)
 
         var tail = Path()
-        tail.move(to: CGPoint(x: 94, y: 152))
+        tail.move(to: CGPoint(x: 108, y: 152))
         tail.addCurve(
-            to: CGPoint(x: 50 + sway * 0.6, y: 102 + abs(sway) * 0.25),
-            control1: CGPoint(x: 56, y: 156),
-            control2: CGPoint(x: 42 + sway, y: 132)
+            to: CGPoint(x: 64 + sway * 0.6, y: 102 + abs(sway) * 0.25),
+            control1: CGPoint(x: 70, y: 156),
+            control2: CGPoint(x: 56 + sway, y: 132)
         )
 
         ctx.stroke(
@@ -452,8 +452,8 @@ struct CatSceneView: View {
             return
         }
 
-        // Gaze offset toward user's mouse cursor
-        let gazeX = (store.mouseNormalized.x - 0.5) * 4.5
+        // Gaze offset toward user's mouse cursor (mirrored X because cat faces viewer)
+        let gazeX = (0.5 - store.mouseNormalized.x) * 4.5
         let gazeY = (store.mouseNormalized.y - 0.5) * 3.0
 
         for pt in [leftEye, rightEye] {
@@ -608,80 +608,97 @@ struct CatSceneView: View {
         isFever: Bool,
         time t: Double
     ) {
-        // Keyboard 2.5D housing on left-center of desk
+        // Keyboard 2.5D housing on center-right of desk (cat's left-hand side),
+        // rotated 180° so the keyboard faces the cat (spacebar at top near cat, number row at bottom near viewer).
         var board = Path()
-        board.move(to: CGPoint(x: 38, y: 159))
-        board.addLine(to: CGPoint(x: 204, y: 159))
-        board.addLine(to: CGPoint(x: 212, y: 211))
-        board.addLine(to: CGPoint(x: 28, y: 211))
+        board.move(to: CGPoint(x: 112, y: 159))
+        board.addLine(to: CGPoint(x: 280, y: 159))
+        board.addLine(to: CGPoint(x: 292, y: 211))
+        board.addLine(to: CGPoint(x: 106, y: 211))
         board.closeSubpath()
 
         ctx.fill(board, with: .color(theme.boardCase))
         ctx.stroke(board, with: .color(.black.opacity(0.38)), lineWidth: 1.4)
 
-        // Underglow line at keyboard bottom
+        // Underglow line at keyboard bottom edge (facing viewer)
         let underglow = isFever
             ? Color(hue: (t * 0.35).truncatingRemainder(dividingBy: 1.0), saturation: 0.9, brightness: 1.0)
             : theme.keyGlow
         var glowLine = Path()
-        glowLine.move(to: CGPoint(x: 32, y: 211.5))
-        glowLine.addLine(to: CGPoint(x: 208, y: 211.5))
+        glowLine.move(to: CGPoint(x: 110, y: 211.5))
+        glowLine.addLine(to: CGPoint(x: 288, y: 211.5))
         ctx.stroke(glowLine, with: .color(underglow.opacity(0.75)), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
 
-        // 4 rows x 12 mini keycaps
+        let activeColor = isFever ? Color.orange : theme.keyGlow
+
+        // Top row (closest to cat): Spacebar + flanking modifier keycaps
+        let spaceLit = store.spacebarPressedUntil > now
+        let topY = 163.2
+        let spaceRect = CGRect(x: 158, y: topY + (spaceLit ? 1.4 : 0.0), width: 76, height: 6.6)
+        ctx.fill(Path(roundedRect: spaceRect, cornerRadius: 2.0), with: .color(spaceLit ? activeColor : theme.keycap))
+
+        // Flanking modifier caps beside spacebar (left & right)
+        for modRect in [
+            CGRect(x: 116, y: topY, width: 18, height: 6.6),
+            CGRect(x: 137, y: topY, width: 18, height: 6.6),
+            CGRect(x: 237, y: topY, width: 18, height: 6.6),
+            CGRect(x: 258, y: topY, width: 18, height: 6.6)
+        ] {
+            ctx.fill(Path(roundedRect: modRect, cornerRadius: 1.6), with: .color(theme.keycap))
+        }
+
+        // 4 letter/number rows below spacebar, flipped top-to-bottom & mirrored left-to-right to face the cat:
+        // visualRow 0 (just below spacebar) = logical row 3 (ZXCV)
+        // visualRow 1 = logical row 2 (ASDF)
+        // visualRow 2 = logical row 1 (QWERTY)
+        // visualRow 3 (bottom edge, farthest from cat) = logical row 0 (1234567890)
         let rows = 4
         let cols = 12
-        for r in 0..<rows {
-            let rowProgress = Double(r) / Double(rows)
-            let y = 163.5 + Double(r) * 9.0
-            let leftX = 41.0 - rowProgress * 7.5
-            let rightX = 201.0 + rowProgress * 6.5
+        for visualRow in 0..<rows {
+            let logicalRow = (rows - 1) - visualRow
+            let rowProgress = Double(visualRow + 1) / Double(rows + 1)
+            let y = 172.2 + Double(visualRow) * 9.0
+            let leftX = 115.0 - rowProgress * 5.5
+            let rightX = 277.0 + rowProgress * 10.5
             let totalW = rightX - leftX
             let gap = 2.0
             let keyW = (totalW - gap * Double(cols - 1)) / Double(cols)
 
-            for c in 0..<cols {
-                let idx = r * 12 + c
+            for visualCol in 0..<cols {
+                // Mirror columns so cat's left hand (viewer's right) presses col 0..5
+                let logicalCol = (cols - 1) - visualCol
+                let idx = logicalRow * 12 + logicalCol
                 let isLit = (store.activeKeys[idx] ?? .distantPast) > now
-                let kx = leftX + Double(c) * (keyW + gap)
+                let kx = leftX + Double(visualCol) * (keyW + gap)
                 let ky = y + (isLit ? 1.4 : 0.0)
-                let keyRect = CGRect(x: kx, y: ky, width: keyW, height: 6.8)
+                let keyRect = CGRect(x: kx, y: ky, width: keyW, height: 6.6)
                 let keyPath = Path(roundedRect: keyRect, cornerRadius: 1.6)
 
-                if isLit {
-                    let activeColor = isFever ? Color.orange : theme.keyGlow
-                    ctx.fill(keyPath, with: .color(activeColor))
-                } else {
-                    ctx.fill(keyPath, with: .color(theme.keycap))
-                }
+                ctx.fill(keyPath, with: .color(isLit ? activeColor : theme.keycap))
             }
         }
-
-        // Spacebar (Row 4)
-        let spaceLit = store.spacebarPressedUntil > now
-        let spaceRect = CGRect(x: 82, y: 200.5 + (spaceLit ? 1.4 : 0.0), width: 76, height: 6.8)
-        let spacePath = Path(roundedRect: spaceRect, cornerRadius: 2.0)
-        ctx.fill(spacePath, with: .color(spaceLit ? (isFever ? Color.orange : theme.keyGlow) : theme.keycap))
     }
 
     private func computeMiniMousePosition() -> CGPoint {
-        // Mousepad usable movement region on right side of desk
-        let padMinX = 236.0
-        let padMaxX = 278.0
-        let padMinY = 172.0
+        // Mousepad on LEFT side of desk (cat's right hand).
+        // Mirrored in both X and Y because the cat faces us:
+        // moving cursor right -> cat's right paw moves left; moving cursor up -> cat's paw reaches forward (down).
+        let padMinX = 36.0
+        let padMaxX = 82.0
+        let padMinY = 173.0
         let padMaxY = 198.0
-        let mx = padMinX + store.mouseNormalized.x * (padMaxX - padMinX)
-        let my = padMinY + store.mouseNormalized.y * (padMaxY - padMinY)
+        let mx = padMinX + (1.0 - store.mouseNormalized.x) * (padMaxX - padMinX)
+        let my = padMinY + (1.0 - store.mouseNormalized.y) * (padMaxY - padMinY)
         return CGPoint(x: mx, y: my)
     }
 
     private func drawMouseAndPad(in ctx: inout GraphicsContext, theme: KeyboardTheme, mousePos: CGPoint) {
-        // 2.5D Mousepad
+        // 2.5D Mousepad on LEFT side of desk (cat's right hand)
         var pad = Path()
-        pad.move(to: CGPoint(x: 222, y: 161))
-        pad.addLine(to: CGPoint(x: 288, y: 161))
-        pad.addLine(to: CGPoint(x: 298, y: 211))
-        pad.addLine(to: CGPoint(x: 224, y: 211))
+        pad.move(to: CGPoint(x: 32, y: 161))
+        pad.addLine(to: CGPoint(x: 98, y: 161))
+        pad.addLine(to: CGPoint(x: 94, y: 211))
+        pad.addLine(to: CGPoint(x: 20, y: 211))
         pad.closeSubpath()
 
         ctx.fill(pad, with: .color(theme.mousePad))
@@ -689,28 +706,30 @@ struct CatSceneView: View {
 
         // Mouse shadow
         ctx.fill(
-            Path(ellipseIn: CGRect(x: mousePos.x - 13, y: mousePos.y - 4, width: 26, height: 18)),
+            Path(ellipseIn: CGRect(x: mousePos.x - 13, y: mousePos.y - 3, width: 26, height: 18)),
             with: .color(.black.opacity(0.32))
         )
 
-        // Mini mouse body
+        // Mini mouse body pointing DOWNWARD (away from cat toward viewer)
         let mouseRect = CGRect(x: mousePos.x - 12, y: mousePos.y - 10, width: 24, height: 22)
         let mousePath = Path(roundedRect: mouseRect, cornerRadius: 10)
         ctx.fill(mousePath, with: .color(theme.mouseBody))
         ctx.stroke(mousePath, with: .color(.black.opacity(0.45)), lineWidth: 1.3)
 
-        // Left & Right click button highlights
+        // Front buttons face DOWN (away from cat):
+        // Cat's right-hand index finger (Left Click) is on the inner/keyboard side (viewer's RIGHT half of mouse).
+        // Cat's middle finger (Right Click) is on the outer side (viewer's LEFT half of mouse).
         if store.leftMouseDown {
-            let leftBtn = Path(roundedRect: CGRect(x: mousePos.x - 10.5, y: mousePos.y - 9, width: 10, height: 10), cornerRadius: 4)
+            let leftBtn = Path(roundedRect: CGRect(x: mousePos.x + 0.5, y: mousePos.y + 1, width: 10, height: 10), cornerRadius: 4)
             ctx.fill(leftBtn, with: .color(theme.keyGlow))
         }
         if store.rightMouseDown {
-            let rightBtn = Path(roundedRect: CGRect(x: mousePos.x + 0.5, y: mousePos.y - 9, width: 10, height: 10), cornerRadius: 4)
+            let rightBtn = Path(roundedRect: CGRect(x: mousePos.x - 10.5, y: mousePos.y + 1, width: 10, height: 10), cornerRadius: 4)
             ctx.fill(rightBtn, with: .color(theme.keyGlow))
         }
 
-        // Scroll wheel
-        let wheel = Path(roundedRect: CGRect(x: mousePos.x - 1.5, y: mousePos.y - 7, width: 3, height: 6), cornerRadius: 1.5)
+        // Scroll wheel at bottom front between the two buttons
+        let wheel = Path(roundedRect: CGRect(x: mousePos.x - 1.5, y: mousePos.y + 3, width: 3, height: 6), cornerRadius: 1.5)
         ctx.fill(wheel, with: .color(theme.keyGlow.opacity(0.85)))
     }
 
@@ -723,37 +742,46 @@ struct CatSceneView: View {
     ) {
         if mood == .sleeping {
             // Both paws tucked softly on desk rim
-            drawSinglePaw(in: &ctx, center: CGPoint(x: 118, y: 158), skin: skin, isDown: true, showPads: false)
-            drawSinglePaw(in: &ctx, center: CGPoint(x: 186, y: 158), skin: skin, isDown: true, showPads: false)
+            drawSinglePaw(in: &ctx, center: CGPoint(x: 132, y: 158), skin: skin, isDown: true, showPads: false)
+            drawSinglePaw(in: &ctx, center: CGPoint(x: 200, y: 158), skin: skin, isDown: true, showPads: false)
             return
         }
 
         let idleBob = sin(t * 3.0) * 2.0
 
-        // LEFT PAW
-        let leftTargetX = 48.0 + store.leftPawCol * 155.0
+        // Helper mapping logical keyboard (colFraction 0..1, rowFraction 0..1) -> rotated desk coordinates
+        func keyboardPoint(colFrac: Double, rowFrac: Double) -> CGPoint {
+            let mirroredX = 1.0 - colFrac
+            let x = 118.0 + mirroredX * 160.0
+            let y = 166.0 + rowFrac * 34.0
+            return CGPoint(x: x, y: y)
+        }
+
+        // CAT'S LEFT PAW (Viewer's RIGHT side -> right half of keyboard, WASD/QWER side)
+        let leftTarget = keyboardPoint(colFrac: store.leftPawCol, rowFrac: store.leftPawRow)
         let leftPos = store.leftPawDown
-            ? CGPoint(x: leftTargetX, y: 174)
-            : CGPoint(x: 92, y: 147 + idleBob)
+            ? leftTarget
+            : CGPoint(x: 222, y: 147 + idleBob)
 
         if store.leftPawDown {
-            drawTapRing(in: &ctx, center: CGPoint(x: leftPos.x, y: leftPos.y + 8), color: store.state.keyboardTheme.keyGlow)
+            drawTapRing(in: &ctx, center: CGPoint(x: leftPos.x, y: leftPos.y + 6), color: store.state.keyboardTheme.keyGlow)
         }
         drawSinglePaw(in: &ctx, center: leftPos, skin: skin, isDown: store.leftPawDown, showPads: !store.leftPawDown)
 
-        // RIGHT PAW (switches seamlessly between mouse and right side of keyboard!)
+        // CAT'S RIGHT PAW (Viewer's LEFT side -> switches seamlessly between Mouse on left & left half of keyboard!)
         if store.isRightPawOnMouse {
             let pressOffset = (store.leftMouseDown || store.rightMouseDown) ? 3.0 : 0.0
-            let pawPos = CGPoint(x: mousePos.x - 3, y: mousePos.y - 5 + pressOffset)
+            // Grips the rounded palm back of the mouse from the cat's side (slightly above center)
+            let pawPos = CGPoint(x: mousePos.x + 2, y: mousePos.y - 6 + pressOffset)
             drawSinglePaw(in: &ctx, center: pawPos, skin: skin, isDown: true, showPads: false)
         } else {
-            let rightTargetX = 48.0 + store.rightPawCol * 155.0
+            let rightTarget = keyboardPoint(colFrac: store.rightPawCol, rowFrac: store.rightPawRow)
             let rightPos = store.rightPawDown
-                ? CGPoint(x: rightTargetX, y: 174)
-                : CGPoint(x: 204, y: 147 - idleBob)
+                ? rightTarget
+                : CGPoint(x: 118, y: 147 - idleBob)
 
             if store.rightPawDown {
-                drawTapRing(in: &ctx, center: CGPoint(x: rightPos.x, y: rightPos.y + 8), color: store.state.keyboardTheme.keyGlow)
+                drawTapRing(in: &ctx, center: CGPoint(x: rightPos.x, y: rightPos.y + 6), color: store.state.keyboardTheme.keyGlow)
             }
             drawSinglePaw(in: &ctx, center: rightPos, skin: skin, isDown: store.rightPawDown, showPads: !store.rightPawDown)
         }

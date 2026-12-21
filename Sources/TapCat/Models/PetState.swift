@@ -300,8 +300,10 @@ final class PetStore: ObservableObject {
     // Real-time animation states
     @Published var leftPawDown: Bool = false
     @Published var rightPawDown: Bool = false
-    @Published var leftPawCol: Double = 0.35
-    @Published var rightPawCol: Double = 0.65
+    @Published var leftPawCol: Double = 0.25
+    @Published var leftPawRow: Double = 0.5
+    @Published var rightPawCol: Double = 0.75
+    @Published var rightPawRow: Double = 0.5
     @Published var activeKeys: [Int: Date] = [:] // keyIndex = row * 12 + col
     @Published var spacebarPressedUntil: Date = .distantPast
     @Published var mouseNormalized: CGPoint = CGPoint(x: 0.5, y: 0.5)
@@ -445,19 +447,20 @@ final class PetStore: ObservableObject {
         }
 
         // Drive paws
+        let rowFrac = hit.row == 4 ? 0.0 : Double(4 - max(0, min(3, hit.row))) / 4.0
         switch hit.side {
         case .left:
-            triggerLeftPaw(colFraction: Double(hit.col) / 11.0)
+            triggerLeftPaw(colFraction: Double(hit.col) / 11.0, rowFraction: rowFrac)
         case .right:
             lastRightKeyActivity = now
-            triggerRightPaw(colFraction: Double(hit.col) / 11.0)
+            triggerRightPaw(colFraction: Double(hit.col) / 11.0, rowFraction: rowFrac)
         case .center:
             alternatePawToggle.toggle()
             if alternatePawToggle {
-                triggerLeftPaw(colFraction: 0.42)
+                triggerLeftPaw(colFraction: 0.42, rowFraction: 0.0)
             } else {
                 lastRightKeyActivity = now
-                triggerRightPaw(colFraction: 0.58)
+                triggerRightPaw(colFraction: 0.58, rowFraction: 0.0)
             }
         }
 
@@ -648,8 +651,9 @@ final class PetStore: ObservableObject {
 
     // MARK: - Private Helpers
 
-    private func triggerLeftPaw(colFraction: Double) {
+    private func triggerLeftPaw(colFraction: Double, rowFraction: Double) {
         leftPawCol = max(0.05, min(0.48, colFraction))
+        leftPawRow = max(0.0, min(1.0, rowFraction))
         leftPawDown = true
         leftPawReleaseWork?.cancel()
         let item = DispatchWorkItem { [weak self] in
@@ -659,8 +663,9 @@ final class PetStore: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.11, execute: item)
     }
 
-    private func triggerRightPaw(colFraction: Double) {
+    private func triggerRightPaw(colFraction: Double, rowFraction: Double) {
         rightPawCol = max(0.52, min(0.95, colFraction))
+        rightPawRow = max(0.0, min(1.0, rowFraction))
         rightPawDown = true
         rightPawReleaseWork?.cancel()
         let item = DispatchWorkItem { [weak self] in
